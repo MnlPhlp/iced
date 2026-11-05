@@ -162,6 +162,12 @@ pub struct Settings {
     ///
     /// By default, it is `true`.
     pub vsync: bool,
+
+    /// The size of the blocks the backend takes its graphics memory from the
+    /// driver in, bytes (see [`crate::Settings::memory_block_size`]).
+    ///
+    /// By default, it is `None`: the backend's own choice.
+    pub memory_block_size: Option<u64>,
 }
 
 impl Default for Settings {
@@ -171,6 +177,7 @@ impl Default for Settings {
             antialiasing: true,
             vsync: true,
             power_preference: PowerPreference::None,
+            memory_block_size: None,
         }
     }
 }
@@ -182,6 +189,7 @@ impl From<&crate::Settings> for Settings {
             antialiasing: settings.antialiasing,
             vsync: settings.vsync,
             power_preference: settings.power_preference,
+            memory_block_size: settings.memory_block_size,
         }
     }
 }

@@ -204,7 +204,12 @@ impl Compositor {
                     label: Some("iced_wgpu::window::compositor device descriptor"),
                     required_features,
                     required_limits: required_limits.clone(),
-                    memory_hints: wgpu::MemoryHints::MemoryUsage,
+                    memory_hints: settings.memory_block_size.map_or(
+                        wgpu::MemoryHints::MemoryUsage,
+                        |size| wgpu::MemoryHints::Manual {
+                            suballocated_device_memory_block_size: size..size,
+                        },
+                    ),
                     trace: wgpu::Trace::Off,
                     experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 })
@@ -433,6 +438,12 @@ pub struct Settings {
     ///
     /// By default, it is `None`.
     pub antialiasing: Option<Antialiasing>,
+
+    /// The size of the blocks the device takes its memory from the driver
+    /// in, bytes ([`wgpu::MemoryHints::Manual`]).
+    ///
+    /// By default, it is `None`: [`wgpu::MemoryHints::MemoryUsage`].
+    pub memory_block_size: Option<u64>,
 }
 
 impl Default for Settings {
@@ -442,6 +453,7 @@ impl Default for Settings {
             backends: wgpu::Backends::all(),
             power_preference: backend::PowerPreference::None,
             antialiasing: None,
+            memory_block_size: None,
         }
     }
 }
@@ -470,6 +482,7 @@ impl From<backend::Settings> for Settings {
             antialiasing: settings.antialiasing.then_some(Antialiasing::MSAAx4),
             backends,
             power_preference: settings.power_preference,
+            memory_block_size: settings.memory_block_size,
         }
     }
 }

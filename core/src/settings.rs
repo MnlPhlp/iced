@@ -66,6 +66,14 @@ pub struct Settings {
     ///
     /// By default, it is enabled.
     pub vsync: bool,
+
+    /// The size of the blocks the backend takes its graphics memory from the
+    /// driver in, bytes (the `wgpu` backend's sub-allocation blocks). A new
+    /// block's pages can cost the frame that asks for it; smaller blocks
+    /// spread that cost.
+    ///
+    /// By default, it is `None`: the backend's own choice.
+    pub memory_block_size: Option<u64>,
 }
 
 impl Default for Settings {
@@ -83,6 +91,7 @@ impl Default for Settings {
             power_preference: backend::PowerPreference::None,
             antialiasing: true,
             vsync: true,
+            memory_block_size: None,
         }
     }
 }
