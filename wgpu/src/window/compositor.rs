@@ -301,7 +301,9 @@ pub fn present(
     };
 
     // No texture: what was prepared still goes to the GPU, so the staged
-    // uploads keep their submit.
+    // uploads keep their submit, and the frame is closed so the next one
+    // prepares and renders from the same layers.
+    renderer.discard_frame();
     let _submission = renderer.submit(encoder);
 
     Err(error)

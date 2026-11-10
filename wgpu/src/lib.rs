@@ -164,7 +164,22 @@ impl Renderer {
         viewport: &Viewport,
     ) -> wgpu::CommandEncoder {
         self.render(&mut encoder, target, clear_color, viewport);
+        self.end_frame();
 
+        encoder
+    }
+
+    /// Closes a frame from [`prepare_frame`](Self::prepare_frame) that will
+    /// not be rendered (e.g. the surface texture could not be acquired).
+    ///
+    /// The pipelines count the layers they prepare; without this, the next
+    /// frame would prepare after them but render from the first, drawing its
+    /// primitives with the skipped frame's buffers.
+    pub fn discard_frame(&mut self) {
+        self.end_frame();
+    }
+
+    fn end_frame(&mut self) {
         self.quad.trim();
         self.triangle.trim();
         self.text.trim();
@@ -177,8 +192,6 @@ impl Renderer {
             self.image.trim();
             self.image_cache.borrow_mut().trim();
         }
-
-        encoder
     }
 
     pub fn present(
