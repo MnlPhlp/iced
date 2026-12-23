@@ -37,10 +37,12 @@ pub enum Event {
     /// The mouse cursor was locked, as requested with [`Shell::lock_cursor`].
     ///
     /// While locked, the cursor is hidden and stays where it is; the mouse
-    /// produces [`CursorMovedBy`] when moved.
+    /// produces [`CursorMovedBy`] when moved. Widgets see it as
+    /// [`Unavailable`], so that a click presses none of them.
     ///
     /// [`Shell::lock_cursor`]: crate::Shell::lock_cursor
     /// [`CursorMovedBy`]: Self::CursorMovedBy
+    /// [`Unavailable`]: crate::mouse::Cursor::Unavailable
     CursorLocked,
 
     /// The mouse cursor could not be locked and stays free.

@@ -788,7 +788,7 @@ async fn run_instance<P>(
                             window.tick(frame_time),
                         ));
 
-                        let cursor = window.state.cursor();
+                        let cursor = window.cursor();
 
                         let mut interface =
                             user_interfaces.get_mut(&id).expect("Get user interface");
@@ -1136,7 +1136,7 @@ async fn run_instance<P>(
                                     &window.raw,
                                     &window.waker,
                                     &window_events,
-                                    window.state.cursor(),
+                                    window.cursor(),
                                     &mut window.renderer,
                                     &mut messages,
                                 );

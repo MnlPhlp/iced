@@ -399,6 +399,16 @@ where
         }
     }
 
+    /// Returns the cursor as widgets see it: a locked one is nowhere, so that
+    /// a click does not press whatever is where it was locked.
+    pub fn cursor(&self) -> mouse::Cursor {
+        if self.cursor_lock.is_locked() {
+            mouse::Cursor::Unavailable
+        } else {
+            self.state.cursor()
+        }
+    }
+
     /// Fulfills a [`mouse::LockRequest`].
     ///
     /// The answer reaches the widgets as a [`mouse::Event`].
