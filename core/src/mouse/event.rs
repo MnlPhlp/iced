@@ -48,8 +48,10 @@ pub enum Event {
     /// ## Platform-specific
     ///
     /// - **X11:** Always the case.
+    /// - **Wayland / Windows / macOS:** The case when the window has no focus.
     /// - **Web:** The case when the request does not follow a click or a key
-    ///   press closely, or follows too soon after the user ended a lock.
+    ///   press closely, or follows too soon after the user ended a lock,
+    ///   or when the browser has no pointer lock.
     CursorLockRefused,
 
     /// The mouse cursor is not locked anymore: either a widget freed it with

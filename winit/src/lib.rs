@@ -1812,8 +1812,9 @@ fn run_action<'a, P, C>(
         Action::Event { window, event } => {
             if let core::Event::Mouse(event) = &event
                 && let Some(window) = window_manager.get_mut(window)
+                && !window.settle_cursor_lock(event)
             {
-                window.hear_cursor_lock(event);
+                return;
             }
 
             events.push((window, event));

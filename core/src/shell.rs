@@ -179,6 +179,8 @@ impl<'a, Message> Shell<'a, Message> {
     /// The runtime will answer with [`mouse::Event::CursorLocked`] or
     /// [`mouse::Event::CursorLockRefused`]. Every widget hears the answer, as with any
     /// other event. [`mouse::Event::CursorFreed`] tells when the lock ends.
+    ///
+    /// Of several requests made while handling the same events, only the last one counts.
     pub fn lock_cursor(&mut self) {
         self.request_cursor_lock(mouse::LockRequest::Lock);
     }

@@ -22,6 +22,7 @@ use crate::graphics::Compositor;
 use crate::program::{self, Program};
 
 use winit::dpi::{LogicalPosition, LogicalSize};
+use winit::error::ExternalError;
 use winit::monitor::MonitorHandle;
 use winit::window::CursorGrabMode;
 
@@ -111,7 +112,7 @@ where
                 cursor_lock: CursorLock::default(),
                 send_event: Box::new(send_event),
                 #[cfg(target_arch = "wasm32")]
-                _lock_listeners: lock_listeners,
+                lock_listeners,
                 redraw_at: None,
                 frame_clock: FrameClock {
                     anchor: Instant::now(),
@@ -179,10 +180,7 @@ where
         let window = self.entries.remove(&id)?;
         let _ = self.aliases.remove(&window.raw.id());
 
-        // Some platforms lock the cursor globally
-        if window.cursor_lock != CursorLock::Free {
-            let _ = window.raw.set_cursor_grab(CursorGrabMode::None);
-        }
+        window.release_cursor();
 
         Some(window)
     }
@@ -225,7 +223,7 @@ where
     cursor_lock: CursorLock,
     send_event: Box<dyn Fn(core::Event)>,
     #[cfg(target_arch = "wasm32")]
-    _lock_listeners: Option<cursor_lock::Listeners>,
+    lock_listeners: Option<cursor_lock::Listeners>,
     frame_clock: FrameClock,
     preedit: Option<Preedit<P::Renderer>>,
     ime_state: Option<(Rectangle, input_method::Purpose)>,
@@ -410,11 +408,18 @@ where
         self.run_cursor_lock(action);
     }
 
-    /// Takes in a [`mouse::Event`] that answers a [`mouse::LockRequest`], right
-    /// before the widgets hear it.
-    pub fn hear_cursor_lock(&mut self, event: &mouse::Event) {
+    /// Takes in a [`mouse::Event`] that may answer a [`mouse::LockRequest`],
+    /// right before the widgets receive it.
+    ///
+    /// Returns whether the widgets should receive it.
+    pub fn settle_cursor_lock(&mut self, event: &mouse::Event) -> bool {
+        // Browsers do not tell which canvas was refused
+        if matches!(event, mouse::Event::CursorLockRefused) && !self.cursor_lock.is_pending() {
+            return false;
+        }
+
         let was_locked = self.cursor_lock.is_locked();
-        let action = self.cursor_lock.hear(event);
+        let action = self.cursor_lock.settle(event);
         let is_locked = self.cursor_lock.is_locked();
 
         if is_locked || was_locked || matches!(event, mouse::Event::CursorFreed) {
@@ -423,7 +428,14 @@ where
             );
         }
 
-        self.run_cursor_lock(action);
+        if action == Some(cursor_lock::Action::Free) {
+            // The answer to the request that asked for it is on its way
+            let _ = self.raw.set_cursor_grab(CursorGrabMode::None);
+        } else {
+            self.run_cursor_lock(action);
+        }
+
+        true
     }
 
     /// Converts some relative motion of the mouse into an event, if the cursor
@@ -446,35 +458,58 @@ where
         })
     }
 
+    /// Runs the action and sends its answer, unless the browser will.
     fn run_cursor_lock(&mut self, action: Option<cursor_lock::Action>) {
         use cursor_lock::Action;
 
-        let Some(action) = action else {
-            return;
-        };
-
         let answer = match action {
-            Action::Lock => match self.raw.set_cursor_grab(CursorGrabMode::Locked) {
-                Ok(()) => mouse::Event::CursorLocked,
+            None => None,
+            Some(Action::Confirm) => Some(mouse::Event::CursorLocked),
+            Some(Action::Lock) => match self.lock_cursor() {
+                Ok(()) => cfg!(not(target_arch = "wasm32")).then_some(mouse::Event::CursorLocked),
                 Err(error) => {
                     log::info!("Cursor could not be locked: {error}");
 
-                    mouse::Event::CursorLockRefused
+                    Some(mouse::Event::CursorLockRefused)
                 }
             },
-            Action::Free => {
+            Some(Action::Free) => {
                 if let Err(error) = self.raw.set_cursor_grab(CursorGrabMode::None) {
                     log::warn!("Cursor could not be freed: {error}");
                 }
 
-                mouse::Event::CursorFreed
+                cfg!(not(target_arch = "wasm32")).then_some(mouse::Event::CursorFreed)
             }
-            Action::Confirm => mouse::Event::CursorLocked,
         };
 
-        // Browsers answer by themselves
-        if cfg!(not(target_arch = "wasm32")) || action == Action::Confirm {
+        if let Some(answer) = answer {
             (self.send_event)(core::Event::Mouse(answer));
+        }
+    }
+
+    fn lock_cursor(&self) -> Result<(), ExternalError> {
+        // Browsers check the focus by themselves, but may lack the pointer lock.
+        //
+        // Elsewhere, a lock ends when the window loses the focus. It would not
+        // end if it started afterwards.
+        #[cfg(target_arch = "wasm32")]
+        let is_available = self.lock_listeners.is_some();
+
+        #[cfg(not(target_arch = "wasm32"))]
+        let is_available = self.raw.has_focus();
+
+        if !is_available {
+            return Err(ExternalError::Ignored);
+        }
+
+        self.raw.set_cursor_grab(CursorGrabMode::Locked)
+    }
+
+    /// Frees the cursor of a window that is about to close, since some
+    /// platforms lock it globally.
+    fn release_cursor(&self) {
+        if self.cursor_lock != CursorLock::Free {
+            let _ = self.raw.set_cursor_grab(CursorGrabMode::None);
         }
     }
 

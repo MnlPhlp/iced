@@ -694,6 +694,8 @@ pub enum State {
     /// The [`UserInterface`] is outdated and needs to be rebuilt.
     Outdated {
         /// The latest [`mouse::LockRequest`] that the user interface has produced, if any.
+        ///
+        /// Widgets make it once and wait for the answer; it must not be lost.
         cursor_lock: Option<mouse::LockRequest>,
     },
 
