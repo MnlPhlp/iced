@@ -151,13 +151,23 @@ mod platform {
     }
 }
 
-// TODO: Wasm support
 #[cfg(target_arch = "wasm32")]
 mod platform {
     use super::*;
 
+    use std::sync::Arc;
+
+    use wasm_bindgen::JsValue;
+    use wasm_bindgen_futures::{JsFuture, spawn_local};
+
     /// A buffer for short-term storage and transfer within and between
     /// applications.
+    ///
+    /// In the browser this is the page's asynchronous clipboard
+    /// (`navigator.clipboard`), which carries text only here. The browser
+    /// offers it to pages of a secure context alone (HTTPS or localhost),
+    /// lets a page write only shortly after the user pressed a key or a
+    /// button, and may ask the user before a page reads.
     pub struct Clipboard;
 
     impl Clipboard {
@@ -167,13 +177,70 @@ mod platform {
         }
 
         /// Reads the current content of the [`Clipboard`] as text.
-        pub fn read(&self, _kind: Kind, callback: impl FnOnce(Result<Content, Error>)) {
-            callback(Err(Error::ClipboardUnavailable));
+        pub fn read(&self, kind: Kind, callback: impl FnOnce(Result<Content, Error>) + 'static) {
+            if kind != Kind::Text {
+                log::warn!("unsupported clipboard kind: {kind:?}");
+                callback(Err(Error::ContentNotAvailable));
+                return;
+            }
+
+            let Some(clipboard) = browser_clipboard() else {
+                callback(Err(Error::ClipboardUnavailable));
+                return;
+            };
+
+            spawn_local(async move {
+                let result = JsFuture::from(clipboard.read_text())
+                    .await
+                    .map_err(to_error)
+                    .and_then(|text| text.as_string().ok_or(Error::ContentNotAvailable))
+                    .map(Content::Text);
+
+                callback(result);
+            });
         }
 
         /// Writes the given text contents to the [`Clipboard`].
-        pub fn write(&mut self, _content: Content, callback: impl FnOnce(Result<(), Error>)) {
-            callback(Err(Error::ClipboardUnavailable));
+        pub fn write(
+            &mut self,
+            content: Content,
+            callback: impl FnOnce(Result<(), Error>) + 'static,
+        ) {
+            let Content::Text(text) = content else {
+                log::warn!("unsupported clipboard content: {content:?}");
+                callback(Err(Error::ClipboardUnavailable));
+                return;
+            };
+
+            let Some(clipboard) = browser_clipboard() else {
+                callback(Err(Error::ClipboardUnavailable));
+                return;
+            };
+
+            spawn_local(async move {
+                let result = JsFuture::from(clipboard.write_text(&text))
+                    .await
+                    .map(|_| ())
+                    .map_err(to_error);
+
+                callback(result);
+            });
+        }
+    }
+
+    /// The page's clipboard, if the browser offers one: it does not outside
+    /// of a secure context.
+    fn browser_clipboard() -> Option<web_sys::Clipboard> {
+        let clipboard = web_sys::window()?.navigator().clipboard();
+
+        (!clipboard.is_undefined()).then_some(clipboard)
+    }
+
+    /// The browser refused: the page may not use the clipboard now (no
+    /// permission, no recent key or button press, no focus).
+    fn to_error(error: JsValue) -> Error {
+        Error::Unknown {
+            description: Arc::new(format!("{error:?}")),
         }
     }
 }
