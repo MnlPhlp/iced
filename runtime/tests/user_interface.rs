@@ -397,3 +397,96 @@ fn multiple_overlays_are_handled_by_index_order_and_nested_overlays_capture_even
         ]
     );
 }
+
+/// A widget that requests to lock the cursor when pressed, to free it when
+/// released, and invalidates its widgets when the wheel is scrolled.
+struct Locker;
+
+impl Widget<(), core::Theme, Renderer> for Locker {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Shrink, Length::Shrink)
+    }
+
+    fn layout(&mut self, tree: &mut widget::Tree, _renderer: &Renderer, _limits: &layout::Limits) {
+        tree.size = Size::ZERO;
+    }
+
+    fn draw(
+        &self,
+        _tree: &widget::Tree,
+        _renderer: &mut Renderer,
+        _theme: &core::Theme,
+        _style: &renderer::Style,
+        _layout: layout::Layout,
+        _cursor: core::mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+    }
+
+    fn update(
+        &mut self,
+        _tree: &mut widget::Tree,
+        event: &Event,
+        _layout: layout::Layout,
+        _cursor: core::mouse::Cursor,
+        _renderer: &Renderer,
+        shell: &mut Shell<'_, ()>,
+        _viewport: &Rectangle,
+    ) {
+        match event {
+            Event::Mouse(core::mouse::Event::ButtonPressed(_)) => shell.lock_cursor(),
+            Event::Mouse(core::mouse::Event::ButtonReleased(_)) => shell.free_cursor(),
+            Event::Mouse(core::mouse::Event::WheelScrolled { .. }) => shell.invalidate_widgets(),
+            _ => {}
+        }
+    }
+}
+
+impl widget::Meta for Locker {}
+
+#[test]
+fn the_latest_cursor_lock_request_reaches_the_runtime() {
+    use core::mouse::{Button, Event as Mouse, LockRequest, ScrollDelta};
+
+    let request = |events: &[Mouse]| {
+        let mut renderer = ();
+
+        // Mapping the messages makes the request go through a local shell
+        let mut user_interface = UserInterface::build(
+            Widget::<(), core::Theme, Renderer>::_map(Locker, |()| ()),
+            window::Settings::default().size,
+            Cache::default(),
+            &mut renderer,
+        );
+
+        let events: Vec<_> = events.iter().copied().map(Event::Mouse).collect();
+
+        let (state, _statuses) = user_interface.update(
+            &window::Headless,
+            &shell::Waker::noop(),
+            &events,
+            core::mouse::Cursor::Unavailable,
+            &mut renderer,
+            &mut shell::Bus::new(),
+        );
+
+        state.cursor_lock()
+    };
+
+    let press = Mouse::ButtonPressed(Button::Left);
+    let release = Mouse::ButtonReleased(Button::Left);
+    let scroll = Mouse::WheelScrolled {
+        delta: ScrollDelta::Lines { x: 0.0, y: 1.0 },
+    };
+
+    assert_eq!(request(&[Mouse::CursorEntered]), None);
+    assert_eq!(request(&[press]), Some(LockRequest::Lock));
+    assert_eq!(request(&[press, release]), Some(LockRequest::Free));
+    assert_eq!(
+        request(&[press, Mouse::CursorLeft]),
+        Some(LockRequest::Lock)
+    );
+
+    // The request is not lost when the user interface needs to be rebuilt
+    assert_eq!(request(&[press, scroll]), Some(LockRequest::Lock));
+}

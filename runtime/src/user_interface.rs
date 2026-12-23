@@ -208,6 +208,7 @@ where
         let mut redraw_request = window::RedrawRequest::Wait;
         let mut input_method = InputMethod::Disabled;
         let mut clipboard = Clipboard::new();
+        let mut cursor_lock = None;
         let mut layout = Layout::new(self.state.size);
         let viewport = Rectangle::with_size(self.bounds);
 
@@ -238,6 +239,7 @@ where
                 event_statuses.push(shell.event_status());
                 input_method.merge(shell.input_method());
                 clipboard.merge(shell.clipboard_mut());
+                cursor_lock = shell.cursor_lock().or(cursor_lock);
 
                 if let shell::Invalidation::Layout(_) | shell::Invalidation::Overlay = invalidation
                 {
@@ -380,6 +382,7 @@ where
                 redraw_request = redraw_request.min(shell.redraw_request());
                 input_method.merge(shell.input_method());
                 clipboard.merge(shell.clipboard_mut());
+                cursor_lock = shell.cursor_lock().or(cursor_lock);
 
                 shell.event_status()
             })
@@ -463,7 +466,9 @@ where
             shell::Invalidation::None => Change::None,
             shell::Invalidation::Overlay => Change::Overlay,
             shell::Invalidation::Layout(_) => Change::Layout,
-            shell::Invalidation::Widgets => return (State::Outdated, event_statuses),
+            shell::Invalidation::Widgets => {
+                return (State::Outdated { cursor_lock }, event_statuses);
+            }
         };
 
         (
@@ -472,6 +477,7 @@ where
                 redraw_request,
                 input_method,
                 clipboard,
+                cursor_lock,
                 change,
             },
             event_statuses,
@@ -686,7 +692,10 @@ impl Default for Cache {
 #[derive(Debug)]
 pub enum State {
     /// The [`UserInterface`] is outdated and needs to be rebuilt.
-    Outdated,
+    Outdated {
+        /// The latest [`mouse::LockRequest`] that the user interface has produced, if any.
+        cursor_lock: Option<mouse::LockRequest>,
+    },
 
     /// The [`UserInterface`] is up-to-date and can be reused without
     /// rebuilding.
@@ -699,9 +708,20 @@ pub enum State {
         input_method: InputMethod,
         /// The set of [`Clipboard`] requests that the user interface has produced.
         clipboard: Clipboard,
+        /// The latest [`mouse::LockRequest`] that the user interface has produced, if any.
+        cursor_lock: Option<mouse::LockRequest>,
         /// The [`Change`] that the [`UserInterface`] experienced.
         change: Change,
     },
+}
+
+impl State {
+    /// Returns the latest [`mouse::LockRequest`] that the user interface has produced, if any.
+    pub fn cursor_lock(&self) -> Option<mouse::LockRequest> {
+        match self {
+            Self::Outdated { cursor_lock } | Self::Updated { cursor_lock, .. } => *cursor_lock,
+        }
+    }
 }
 
 /// The change experienced by a [`UserInterface`] while being

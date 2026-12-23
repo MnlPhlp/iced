@@ -228,6 +228,21 @@ where
             }
         }
 
+        fn device_event(
+            &mut self,
+            event_loop: &winit::event_loop::ActiveEventLoop,
+            device_id: winit::event::DeviceId,
+            event: winit::event::DeviceEvent,
+        ) {
+            // The rest is not used
+            if matches!(event, winit::event::DeviceEvent::MouseMotion { .. }) {
+                self.process_event(
+                    event_loop,
+                    Event::EventLoopAwakened(winit::event::Event::DeviceEvent { device_id, event }),
+                );
+            }
+        }
+
         fn user_event(
             &mut self,
             event_loop: &winit::event_loop::ActiveEventLoop,
@@ -780,6 +795,7 @@ async fn run_instance<P>(
 
                         let interact_span = debug::interact(id);
                         let mut redraw_count = 0;
+                        let mut cursor_lock = None;
 
                         let state = loop {
                             let message_count = messages.len();
@@ -792,6 +808,9 @@ async fn run_instance<P>(
                                 &mut messages,
                             );
 
+                            // Widgets make a request once; keep it even if the state is discarded
+                            cursor_lock = state.cursor_lock().or(cursor_lock);
+
                             if redraw_count >= 2 {
                                 log::warn!(
                                     "3 consecutive RedrawRequested events produced invalidation"
@@ -802,7 +821,7 @@ async fn run_instance<P>(
 
                             if message_count == messages.len() {
                                 match state {
-                                    user_interface::State::Outdated => {}
+                                    user_interface::State::Outdated { .. } => {}
                                     user_interface::State::Updated { change, .. } => match change {
                                         user_interface::Change::None => break state,
                                         user_interface::Change::Overlay => {
@@ -817,7 +836,7 @@ async fn run_instance<P>(
                             redraw_count += 1;
 
                             if !messages.is_empty()
-                                || matches!(state, user_interface::State::Outdated)
+                                || matches!(state, user_interface::State::Outdated { .. })
                             {
                                 let caches: FxHashMap<_, _> =
                                     ManuallyDrop::into_inner(user_interfaces)
@@ -900,6 +919,10 @@ async fn run_instance<P>(
                             }
                         };
                         interact_span.finish();
+
+                        if let Some(request) = cursor_lock {
+                            window.request_cursor_lock(request);
+                        }
 
                         let draw_span = debug::draw(id);
                         interface.draw(
@@ -992,6 +1015,16 @@ async fn run_instance<P>(
                             },
                         }
                     }
+                    event::Event::DeviceEvent {
+                        event: event::DeviceEvent::MouseMotion { delta },
+                        ..
+                    } => {
+                        for (id, window) in window_manager.iter_mut() {
+                            if let Some(event) = window.relative_motion(delta) {
+                                events.push((id, core::Event::Mouse(event)));
+                            }
+                        }
+                    }
                     event::Event::WindowEvent {
                         event: window_event,
                         window_id,
@@ -1016,6 +1049,11 @@ async fn run_instance<P>(
                             winit::event::WindowEvent::Resized(_)
                             | winit::event::WindowEvent::Occluded(false) => {
                                 window.raw.request_redraw();
+                            }
+                            // Browsers end the lock by themselves
+                            #[cfg(not(target_arch = "wasm32"))]
+                            winit::event::WindowEvent::Focused(false) => {
+                                window.request_cursor_lock(mouse::LockRequest::Free);
                             }
                             winit::event::WindowEvent::ThemeChanged(theme) => {
                                 let mode = conversion::theme_mode(theme);
@@ -1106,6 +1144,10 @@ async fn run_instance<P>(
                             #[cfg(feature = "unconditional-rendering")]
                             window.request_redraw(window::RedrawRequest::NextFrame);
 
+                            if let Some(request) = ui_state.cursor_lock() {
+                                window.request_cursor_lock(request);
+                            }
+
                             match ui_state {
                                 user_interface::State::Updated {
                                     redraw_request: _redraw_request,
@@ -1125,7 +1167,7 @@ async fn run_instance<P>(
                                         id,
                                     );
                                 }
-                                user_interface::State::Outdated => {
+                                user_interface::State::Outdated { .. } => {
                                     uis_stale = true;
                                 }
                             }
@@ -1768,6 +1810,12 @@ fn run_action<'a, P, C>(
             backend::Action::Configure(_, _) => {}
         },
         Action::Event { window, event } => {
+            if let core::Event::Mouse(event) = &event
+                && let Some(window) = window_manager.get_mut(window)
+            {
+                window.hear_cursor_lock(event);
+            }
+
             events.push((window, event));
         }
         Action::Tick => {

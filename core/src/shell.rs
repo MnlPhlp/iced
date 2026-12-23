@@ -1,6 +1,7 @@
 //! Communicate with the iced runtime from widgets.
 use crate::clipboard;
 use crate::event;
+use crate::mouse;
 use crate::window;
 use crate::{Clipboard, InputMethod, Window};
 
@@ -24,6 +25,7 @@ pub struct Shell<'a, Message> {
     input_method: InputMethod,
     invalidation: Invalidation,
     clipboard: Clipboard,
+    cursor_lock: Option<mouse::LockRequest>,
 }
 
 /// The most severe invalidation requested by a [`Shell`] while
@@ -60,6 +62,7 @@ impl<'a, Message> Shell<'a, Message> {
                 reads: Vec::new(),
                 write: None,
             },
+            cursor_lock: None,
         }
     }
 
@@ -170,6 +173,36 @@ impl<'a, Message> Shell<'a, Message> {
         &mut self.clipboard
     }
 
+    /// Requests the runtime to lock the mouse cursor: to hide it and keep it where it is,
+    /// while the mouse produces [`mouse::Event::CursorMovedBy`].
+    ///
+    /// The runtime will answer with [`mouse::Event::CursorLocked`] or
+    /// [`mouse::Event::CursorLockRefused`]. Every widget hears the answer, as with any
+    /// other event. [`mouse::Event::CursorFreed`] tells when the lock ends.
+    pub fn lock_cursor(&mut self) {
+        self.request_cursor_lock(mouse::LockRequest::Lock);
+    }
+
+    /// Requests the runtime to free the mouse cursor, if locked.
+    ///
+    /// The runtime will produce a [`mouse::Event::CursorFreed`] when the cursor is free again.
+    pub fn free_cursor(&mut self) {
+        self.request_cursor_lock(mouse::LockRequest::Free);
+    }
+
+    /// Returns the latest [`mouse::LockRequest`] of the [`Shell`], if any.
+    #[must_use]
+    pub fn cursor_lock(&self) -> Option<mouse::LockRequest> {
+        self.cursor_lock
+    }
+
+    /// Makes the given [`mouse::LockRequest`], if any; replacing any previous one.
+    ///
+    /// This is useful to hand on the request of a [`local`](Self::local) shell.
+    pub fn request_cursor_lock(&mut self, request: impl Into<Option<mouse::LockRequest>>) {
+        self.cursor_lock = request.into().or(self.cursor_lock);
+    }
+
     /// Requests the current [`InputMethod`] strategy.
     ///
     /// __Important__: This request will only be honored by the
@@ -245,6 +278,7 @@ impl<'a, Message> Shell<'a, Message> {
 
         self.input_method.merge(&other.input_method);
         self.clipboard.merge(&mut other.clipboard);
+        self.request_cursor_lock(other.cursor_lock);
     }
 }
 

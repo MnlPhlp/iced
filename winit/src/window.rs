@@ -1,5 +1,7 @@
+mod cursor_lock;
 mod state;
 
+use cursor_lock::CursorLock;
 use state::State;
 
 pub use crate::core::window::{Event, Id, RedrawRequest, Settings};
@@ -21,6 +23,7 @@ use crate::program::{self, Program};
 
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::monitor::MonitorHandle;
+use winit::window::CursorGrabMode;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -68,12 +71,28 @@ where
 
         let renderer = compositor.create_renderer(renderer_settings);
 
-        let waker = shell::Waker::new(move || {
-            proxy.send_action(iced_runtime::Action::Event {
-                window: id,
-                event: core::Event::Waken,
-            });
+        let send_event = move |event| {
+            proxy.send_action(iced_runtime::Action::Event { window: id, event });
+        };
+
+        let waker = shell::Waker::new({
+            let send_event = send_event.clone();
+
+            move || send_event(core::Event::Waken)
         });
+
+        #[cfg(target_arch = "wasm32")]
+        let lock_listeners = {
+            use winit::platform::web::WindowExtWebSys;
+
+            let send_event = send_event.clone();
+
+            window.canvas().and_then(|canvas| {
+                cursor_lock::Listeners::new(canvas, move |event| {
+                    send_event(core::Event::Mouse(event));
+                })
+            })
+        };
 
         let _ = self.aliases.insert(window.id(), id);
 
@@ -89,6 +108,10 @@ where
                 surface_error_at: None,
                 renderer,
                 mouse_interaction: mouse::Interaction::None,
+                cursor_lock: CursorLock::default(),
+                send_event: Box::new(send_event),
+                #[cfg(target_arch = "wasm32")]
+                _lock_listeners: lock_listeners,
                 redraw_at: None,
                 frame_clock: FrameClock {
                     anchor: Instant::now(),
@@ -156,6 +179,11 @@ where
         let window = self.entries.remove(&id)?;
         let _ = self.aliases.remove(&window.raw.id());
 
+        // Some platforms lock the cursor globally
+        if window.cursor_lock != CursorLock::Free {
+            let _ = window.raw.set_cursor_grab(CursorGrabMode::None);
+        }
+
         Some(window)
     }
 
@@ -194,6 +222,10 @@ where
     pub surface_error_at: Option<Instant>,
     pub renderer: P::Renderer,
     pub redraw_at: Option<Instant>,
+    cursor_lock: CursorLock,
+    send_event: Box<dyn Fn(core::Event)>,
+    #[cfg(target_arch = "wasm32")]
+    _lock_listeners: Option<cursor_lock::Listeners>,
     frame_clock: FrameClock,
     preedit: Option<Preedit<P::Renderer>>,
     ime_state: Option<(Rectangle, input_method::Purpose)>,
@@ -356,7 +388,9 @@ where
             if let Some(icon) = conversion::mouse_interaction(interaction) {
                 self.raw.set_cursor(icon);
 
-                if self.mouse_interaction == mouse::Interaction::Hidden {
+                if self.mouse_interaction == mouse::Interaction::Hidden
+                    && !self.cursor_lock.is_locked()
+                {
                     self.raw.set_cursor_visible(true);
                 }
             } else {
@@ -364,6 +398,83 @@ where
             }
 
             self.mouse_interaction = interaction;
+        }
+    }
+
+    /// Fulfills a [`mouse::LockRequest`].
+    ///
+    /// The answer reaches the widgets as a [`mouse::Event`].
+    pub fn request_cursor_lock(&mut self, request: mouse::LockRequest) {
+        let action = self.cursor_lock.request(request);
+
+        self.run_cursor_lock(action);
+    }
+
+    /// Takes in a [`mouse::Event`] that answers a [`mouse::LockRequest`], right
+    /// before the widgets hear it.
+    pub fn hear_cursor_lock(&mut self, event: &mouse::Event) {
+        let was_locked = self.cursor_lock.is_locked();
+        let action = self.cursor_lock.hear(event);
+        let is_locked = self.cursor_lock.is_locked();
+
+        if is_locked || was_locked || matches!(event, mouse::Event::CursorFreed) {
+            self.raw.set_cursor_visible(
+                !is_locked && self.mouse_interaction != mouse::Interaction::Hidden,
+            );
+        }
+
+        self.run_cursor_lock(action);
+    }
+
+    /// Converts some relative motion of the mouse into an event, if the cursor
+    /// is locked in this window.
+    pub fn relative_motion(&self, delta: (f64, f64)) -> Option<mouse::Event> {
+        self.cursor_lock.is_locked().then(|| {
+            // `winit` leaves the unit unspecified. The browser backend produces
+            // physical pixels and Windows the counts of the device, which move a
+            // cursor by a physical pixel each. The others produce logical pixels,
+            // which only miss the scale factor of the application.
+            let scale_factor = if cfg!(any(target_arch = "wasm32", target_os = "windows")) {
+                self.state.scale_factor()
+            } else {
+                self.state.scale().application
+            };
+
+            mouse::Event::CursorMovedBy {
+                delta: Vector::new(delta.0 as f32, delta.1 as f32) * (1.0 / scale_factor),
+            }
+        })
+    }
+
+    fn run_cursor_lock(&mut self, action: Option<cursor_lock::Action>) {
+        use cursor_lock::Action;
+
+        let Some(action) = action else {
+            return;
+        };
+
+        let answer = match action {
+            Action::Lock => match self.raw.set_cursor_grab(CursorGrabMode::Locked) {
+                Ok(()) => mouse::Event::CursorLocked,
+                Err(error) => {
+                    log::info!("Cursor could not be locked: {error}");
+
+                    mouse::Event::CursorLockRefused
+                }
+            },
+            Action::Free => {
+                if let Err(error) = self.raw.set_cursor_grab(CursorGrabMode::None) {
+                    log::warn!("Cursor could not be freed: {error}");
+                }
+
+                mouse::Event::CursorFreed
+            }
+            Action::Confirm => mouse::Event::CursorLocked,
+        };
+
+        // Browsers answer by themselves
+        if cfg!(not(target_arch = "wasm32")) || action == Action::Confirm {
+            (self.send_event)(core::Event::Mouse(answer));
         }
     }
 

@@ -250,6 +250,7 @@ where
             shell.request_redraw_at(local_shell.redraw_request());
             shell.request_input_method(local_shell.input_method());
             shell.clipboard_mut().merge(local_shell.clipboard_mut());
+            shell.request_cursor_lock(local_shell.cursor_lock());
 
             invalidation = local_shell.invalidation();
         }
@@ -319,6 +320,8 @@ where
                 &mut local_shell,
                 viewport,
             );
+
+            shell.request_cursor_lock(local_shell.cursor_lock());
 
             if internal.events.is_empty() {
                 return;
@@ -469,6 +472,7 @@ where
         shell.request_redraw_at(local_shell.redraw_request());
         shell.request_input_method(local_shell.input_method());
         shell.clipboard_mut().merge(local_shell.clipboard_mut());
+        shell.request_cursor_lock(local_shell.cursor_lock());
 
         if internal.events.is_empty() {
             return;
