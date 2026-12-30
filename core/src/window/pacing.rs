@@ -1,11 +1,14 @@
 use crate::time::Duration;
 
 /// How a window paces its redraws.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+///
+/// By default a window paces itself at its monitor's refresh interval
+/// (`Limited(None)`): a window drawing a scene should not be held to every
+/// other refresh by a compositor's frame callback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pacing {
     /// Each redraw waits for the compositor to ask for the next frame (the
     /// frame callback, where the platform has one, e.g. Wayland).
-    #[default]
     Compositor,
 
     /// The window does not wait for the compositor: it redraws at most once
@@ -20,4 +23,11 @@ pub enum Pacing {
     /// The window does not wait for the compositor and redraws as soon as
     /// it is asked to.
     Unlimited,
+}
+
+impl Default for Pacing {
+    /// At the monitor's refresh interval, not waiting for the compositor.
+    fn default() -> Self {
+        Self::Limited(None)
+    }
 }

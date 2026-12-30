@@ -62,9 +62,11 @@ pub struct Settings {
 
     /// Whether or not to attempt to synchronize rendering when possible.
     ///
-    /// Disabling it can improve rendering performance on some platforms.
+    /// Disabled, a surface presents by mailbox where it has it, else as
+    /// if enabled, so the picture never tears and no frame waits for the
+    /// display; a window paces its redraws itself (`window::Pacing`).
     ///
-    /// By default, it is enabled.
+    /// By default, it is disabled.
     pub vsync: bool,
 }
 
@@ -82,7 +84,7 @@ impl Default for Settings {
             backend: Backend::default(),
             power_preference: backend::PowerPreference::None,
             antialiasing: true,
-            vsync: true,
+            vsync: false,
         }
     }
 }

@@ -160,7 +160,8 @@ pub struct Settings {
 
     /// Whether or not to synchronize frames.
     ///
-    /// By default, it is `true`.
+    /// By default, it is `false`: a surface presents by mailbox where it
+    /// has it and a window paces its redraws itself (`window::Pacing`).
     pub vsync: bool,
 }
 
@@ -169,7 +170,7 @@ impl Default for Settings {
         Settings {
             backend: Backend::Best,
             antialiasing: true,
-            vsync: true,
+            vsync: false,
             power_preference: PowerPreference::None,
         }
     }
